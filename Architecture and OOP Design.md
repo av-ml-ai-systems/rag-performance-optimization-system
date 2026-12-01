@@ -110,3 +110,41 @@ External dependencies should be replaceable with test doubles where practical, w
 - Use LangChain when it provides practical value.
 - Avoid overengineering and premature optimization.
 - Keep the implementation understandable, maintainable, and testable.
+
+## 7. Generation Optimization Architecture & OOP Design (Phase 6)
+
+### 7.1 Purpose & Motivation
+Phase 5 empirically proved that LLM generation accounts for 99.74% of total RAG latency (~63.89 s mean). Generation optimization addresses this dominant bottleneck through three decoupled architectural mechanisms:
+- Response Caching (EXP-01 / P0): Bypasses retrieval and LLM inference for repeated queries (<10 ms target).
+- Streaming Delivery & TTFT (EXP-02 / P1): Transforms perceived responsiveness from ~64 s of blocking delay to <2.5 s Time to First Token.
+- Prompt Conciseness (EXP-03 / P1): Reduces generated tokens to save wall-clock decoding time (~2.24 tokens/sec).
+
+### 7.2 Architectural Boundaries & Decoupling
+- Caching Independence: Core RAG components (Retriever, ContextBuilder, PromptBuilder, AnswerGenerator) have zero awareness of caching. Caching is coordinated exclusively at the pipeline boundary via dependency injection.
+- Storage Decoupling: RAGPipeline depends only on the structural ResponseCache protocol. Concrete storage implementations (in-memory, disk, external) can be swapped without touching pipeline logic.
+- Transport Decoupling: AnswerGenerator and RAGPipeline yield standard in-memory string iterators (Iterator[str]). Transport protocols (HTTP SSE, WebSockets, FastAPI StreamingResponse) are strictly deferred to Phase 8 (API Layer).
+
+### 7.3 Protocols, Classes, & Component Responsibilities
+- Module src/rag_performance/caching.py:
+  - ResponseCache (Protocol): Structural contract defining get(query), set(query, answer), and clear().
+  - CacheKeyNormalizer (Class): Encapsulates query normalization (lowercasing, whitespace trimming, punctuation stripping) and canonical SHA-256 key hashing.
+  - InMemoryResponseCache (Class): Thread-safe dictionary-based implementation of ResponseCache.
+- Module src/rag_performance/telemetry.py (Extensions):
+  - CacheMetrics (Dataclass): Records cache hit status (hit, miss, bypassed) and lookup latency in milliseconds.
+  - RequestTelemetry: Incorporates CacheMetrics and an experimental configuration dictionary into to_dict() serialization.
+- Module src/rag_performance/answer_generator.py (Extensions):
+  - stream_generate(prompt) -> Iterator[str]: Generator method yielding text fragments while capturing TTFT and token usage upon stream completion.
+- Module src/rag_performance/rag_pipeline.py (Extensions):
+  - Constructor Injection: Accepts optional cache (ResponseCache | None = None).
+  - query(question, request_id): Checks cache prior to retrieval; on cache hit, returns answer instantly and logs hit telemetry; on miss, executes standard workflow and stores response.
+  - query_stream(question, request_id) -> Iterator[str]: Coordinates retrieval, context assembly, and streaming generation, yielding tokens dynamically while maintaining context scope and telemetry recording.
+
+### 7.4 Data Flows
+- Cached Query Flow (Hit):
+  User Query -> RAGPipeline -> Key Normalization -> ResponseCache.get() [HIT] -> Telemetry Recorded -> Return Cached Answer (<10 ms).
+- Standard / Cache-Miss Flow:
+  User Query -> RAGPipeline -> ResponseCache.get() [MISS] -> Retriever -> ContextBuilder -> PromptBuilder -> AnswerGenerator -> ResponseCache.set() -> Telemetry Recorded -> Return Answer.
+- Streaming Query Flow:
+  User Query -> RAGPipeline.query_stream() -> Retriever -> ContextBuilder -> PromptBuilder -> AnswerGenerator.stream_generate() -> Yield Token Chunks (TTFT < 2.5s) -> Finalize Telemetry on Stream Close.
+
+
