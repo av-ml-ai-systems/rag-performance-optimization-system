@@ -2,12 +2,12 @@
 # Path: src/rag_performance/rag_pipeline.py
 # Purpose: Orchestrate the complete RAG query pipeline.
 # Description: Coordinate retrieval, context construction, prompt preparation,
-# and answer generation with request correlation, monotonic stage timing,
-# operational metadata capture, token tracking, and consolidated telemetry.
+# and answer generation with request correlation, caching, timing, and telemetry.
 
 from __future__ import annotations
 
 from rag_performance.answer_generator import AnswerGenerator
+from rag_performance.caching import ResponseCache
 from rag_performance.context_builder import ContextBuilder
 from rag_performance.logging import RequestContext, default_context, get_logger
 from rag_performance.prompt_builder import PromptBuilder
@@ -29,6 +29,7 @@ class RAGPipeline:
         prompt_builder: PromptBuilder,
         answer_generator: AnswerGenerator,
         context: RequestContext | None = None,
+        cache: ResponseCache | None = None,
     ) -> None:
         """Initialize the pipeline with its required components."""
         self._retriever = retriever
@@ -36,9 +37,15 @@ class RAGPipeline:
         self._prompt_builder = prompt_builder
         self._answer_generator = answer_generator
         self._context = context or default_context
+        self._cache = cache
         self._logger = get_logger(__name__, context=self._context)
         self._last_latencies: ComponentLatencies | None = None
         self._last_telemetry: RequestTelemetry | None = None
+
+    @property
+    def cache(self) -> ResponseCache | None:
+        """Return the injected response cache, or None if caching is disabled."""
+        return self._cache
 
     @property
     def last_latencies(self) -> ComponentLatencies | None:
@@ -72,6 +79,24 @@ class RAGPipeline:
 
             try:
                 with total_timer:
+                    # Check Response Cache
+                    if self._cache is not None:
+                        with ExecutionTimer() as cache_timer:
+                            cached_answer = self._cache.get(question)
+                        telemetry.cache.lookup_latency_ms = cache_timer.elapsed_ms
+                        if cached_answer is not None:
+                            telemetry.cache.hit = True
+                            telemetry.cache.status = "hit"
+                            self._logger.info(
+                                "RAG query served from cache (lookup_ms=%.2f)",
+                                telemetry.cache.lookup_latency_ms,
+                            )
+                            return cached_answer
+                        telemetry.cache.hit = False
+                        telemetry.cache.status = "miss"
+                    else:
+                        telemetry.cache.status = "bypassed"
+
                     # Stage 1: Retrieval
                     current_stage = "retrieval"
                     telemetry.retrieval.k_configured = self._retriever.k
@@ -150,6 +175,10 @@ class RAGPipeline:
                         "Answer generation completed (latency_ms=%.2f)",
                         latencies.generation_ms,
                     )
+
+                    # Populate cache on successful generation
+                    if self._cache is not None:
+                        self._cache.set(question, answer)
 
                     return answer
 

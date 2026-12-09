@@ -1,8 +1,8 @@
 # Module: telemetry
 # Path: src/rag_performance/telemetry.py
 # Purpose: Performance timing and measurement primitives for RAG observability.
-# Description: Provides a monotonic ExecutionTimer, component-level metrics
-# models, token usage structures, and consolidated RequestTelemetry.
+# Description: Provides a monotonic ExecutionTimer, component metrics models,
+# CacheMetrics, and consolidated RequestTelemetry supporting caching observability.
 
 from __future__ import annotations
 
@@ -20,6 +20,15 @@ class TokenUsage:
     prompt_tokens: int | None = None
     generation_tokens: int | None = None
     total_tokens: int | None = None
+
+
+@dataclass
+class CacheMetrics:
+    """Cache lookup latency and hit/miss status."""
+
+    hit: bool = False
+    lookup_latency_ms: float = 0.0
+    status: str = "bypassed"
 
 
 @dataclass
@@ -94,17 +103,25 @@ class RequestTelemetry:
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
     total_latency_ms: float = 0.0
+    cache: CacheMetrics = field(default_factory=CacheMetrics)
     retrieval: RetrievalMetrics = field(default_factory=RetrievalMetrics)
     context: ContextMetrics = field(default_factory=ContextMetrics)
     prompt: PromptMetrics = field(default_factory=PromptMetrics)
     llm: LLMMetrics = field(default_factory=LLMMetrics)
     error: ErrorMetrics = field(default_factory=ErrorMetrics)
+    configuration: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize telemetry record into the approved JSON schema."""
         return {
             "request_id": self.request_id,
             "timestamp": self.timestamp,
+            "configuration": self.configuration,
+            "cache": {
+                "hit": self.cache.hit,
+                "lookup_latency_ms": self.cache.lookup_latency_ms,
+                "status": self.cache.status,
+            },
             "retrieval": {
                 "retrieval_latency_ms": self.retrieval.latency_ms,
                 "k_configured": self.retrieval.k_configured,

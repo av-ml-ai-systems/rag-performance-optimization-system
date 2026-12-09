@@ -3,7 +3,7 @@
 # Purpose: Validate RAG pipeline orchestration in isolation.
 # Description: Verify component call order, generated answers, input validation,
 # behavior when retrieval produces no usable context, request_id context
-# lifecycle, end-to-end log correlation, and consolidated telemetry capture.
+# lifecycle, end-to-end log correlation, and response caching integration.
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import pytest
 from langchain_core.documents import Document
 
 from rag_performance.answer_generator import AnswerGenerator
+from rag_performance.caching import InMemoryResponseCache
 from rag_performance.context_builder import ContextBuilder
 from rag_performance.logging import RequestContext
 from rag_performance.prompt_builder import PromptBuilder
@@ -403,3 +404,93 @@ def test_query_preserves_partial_telemetry_on_failure(
     assert telemetry.error.stage == "llm"
     assert "Ollama connection refused" in (telemetry.error.message or "")
     assert telemetry.total_latency_ms >= 0.0
+
+
+def test_query_cache_hit_bypasses_retrieval_and_generation(
+    components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Verify cache hit returns cached text and bypasses retrieval and LLM."""
+    retriever, context_builder, prompt_builder, answer_generator = components
+    cache = InMemoryResponseCache()
+    cache.set("What is RAG?", "Cached response: Retrieval-Augmented Generation.")
+
+    pipeline = RAGPipeline(
+        retriever=retriever,
+        context_builder=context_builder,
+        prompt_builder=prompt_builder,
+        answer_generator=answer_generator,
+        cache=cache,
+    )
+
+    # Query with casing and punctuation variation
+    result = pipeline.query("  what is rag?  ", request_id="cache-hit-001")
+
+    assert result == "Cached response: Retrieval-Augmented Generation."
+    retriever.retrieve.assert_not_called()
+    context_builder.build.assert_not_called()
+    prompt_builder.build.assert_not_called()
+    answer_generator.generate.assert_not_called()
+
+    telemetry = pipeline.last_telemetry
+    assert telemetry is not None
+    assert telemetry.cache.hit is True
+    assert telemetry.cache.status == "hit"
+    assert telemetry.cache.lookup_latency_ms >= 0.0
+    assert telemetry.retrieval.latency_ms == 0.0
+    assert telemetry.llm.latency_ms == 0.0
+    assert telemetry.llm.total_tokens is None
+
+
+def test_query_cache_miss_populates_cache(
+    components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Verify cache miss executes standard pipeline and populates cache."""
+    retriever, context_builder, prompt_builder, answer_generator = components
+    cache = InMemoryResponseCache()
+    pipeline = RAGPipeline(
+        retriever=retriever,
+        context_builder=context_builder,
+        prompt_builder=prompt_builder,
+        answer_generator=answer_generator,
+        cache=cache,
+    )
+
+    retriever.retrieve.return_value = [Document(page_content="RAG context")]
+    context_builder.build.return_value = "Formatted context"
+    prompt_builder.build.return_value = "Built prompt"
+    answer_generator.generate.return_value = "Generated answer"
+
+    result = pipeline.query("What is RAG?", request_id="cache-miss-001")
+
+    assert result == "Generated answer"
+    retriever.retrieve.assert_called_once_with("What is RAG?")
+    answer_generator.generate.assert_called_once_with("Built prompt")
+
+    telemetry = pipeline.last_telemetry
+    assert telemetry is not None
+    assert telemetry.cache.hit is False
+    assert telemetry.cache.status == "miss"
+    assert telemetry.cache.lookup_latency_ms >= 0.0
+
+    # Verify cache was populated for subsequent calls
+    assert cache.get("what is rag") == "Generated answer"
+
+
+def test_query_cache_bypassed_when_no_cache_injected(
+    pipeline: RAGPipeline,
+    components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Verify cache status is bypassed when pipeline has no cache configured."""
+    retriever, context_builder, prompt_builder, answer_generator = components
+    retriever.retrieve.return_value = [Document(page_content="RAG context")]
+    context_builder.build.return_value = "Formatted context"
+    prompt_builder.build.return_value = "Built prompt"
+    answer_generator.generate.return_value = "Generated answer"
+
+    pipeline.query("What is RAG?")
+
+    telemetry = pipeline.last_telemetry
+    assert telemetry is not None
+    assert telemetry.cache.hit is False
+    assert telemetry.cache.status == "bypassed"
+    assert telemetry.cache.lookup_latency_ms == 0.0
