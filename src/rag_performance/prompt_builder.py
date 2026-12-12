@@ -2,7 +2,7 @@
 # Path: src/rag_performance/prompt_builder.py
 # Purpose: Construct prompts for retrieval-augmented generation.
 # Description: Build context-grounded prompts that encourage direct,
-# complete, relevant, and appropriately structured answers.
+# complete, relevant, and concise answers without conversational filler.
 
 from __future__ import annotations
 
@@ -14,6 +14,15 @@ logger = get_logger(__name__)
 class PromptBuilder:
     """Build prompts that ground answers in retrieved context."""
 
+    def __init__(self, concise: bool = True) -> None:
+        """Initialize PromptBuilder with concise or baseline strategy."""
+        self._concise = concise
+
+    @property
+    def concise(self) -> bool:
+        """Return whether concise prompt formatting is enabled."""
+        return self._concise
+
     def build(self, query: str, context: str) -> str:
         """Construct a prompt from a user query and context."""
         if not query.strip():
@@ -24,7 +33,43 @@ class PromptBuilder:
             logger.warning("Prompt construction rejected: context must not be empty")
             raise ValueError("context must not be empty.")
 
-        prompt = (
+        if self._concise:
+            prompt = self._build_concise(query.strip(), context.strip())
+        else:
+            prompt = self._build_baseline(query.strip(), context.strip())
+
+        logger.info(
+            "Prompt construction completed (prompt_size_chars=%d, concise=%s)",
+            len(prompt),
+            self._concise,
+        )
+
+        return prompt
+
+    @staticmethod
+    def _build_concise(query: str, context: str) -> str:
+        """Construct streamlined prompt focused on brevity and facts."""
+        return (
+            "Answer the question concisely using ONLY the provided context. "
+            "Do not include conversational filler or pleasantries.\n"
+            "Rules:\n"
+            "- State the direct answer first.\n"
+            "- Cover all material requirements; use a numbered list for "
+            "multiple conditions.\n"
+            "- Distinguish mandatory rules from recommendations.\n"
+            "- Do not invent facts or make assumptions.\n"
+            "- If the context does not contain enough information, "
+            "say so clearly.\n"
+            "- Cite the source document.\n\n"
+            f"Context:\n{context}\n\n"
+            f"Question:\n{query}\n\n"
+            "Answer:"
+        )
+
+    @staticmethod
+    def _build_baseline(query: str, context: str) -> str:
+        """Construct original baseline prompt template."""
+        return (
             "You are a helpful assistant that answers questions using "
             "the provided context.\n"
             "Follow these instructions:\n"
@@ -44,14 +89,7 @@ class PromptBuilder:
             "to answer the question, say so clearly.\n"
             "- Identify relevant sources when source information "
             "is provided.\n\n"
-            f"Context:\n{context.strip()}\n\n"
-            f"Question:\n{query.strip()}\n\n"
+            f"Context:\n{context}\n\n"
+            f"Question:\n{query}\n\n"
             "Answer:"
         )
-
-        logger.info(
-            "Prompt construction completed (prompt_size_chars=%d)",
-            len(prompt),
-        )
-
-        return prompt
