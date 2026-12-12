@@ -3,7 +3,7 @@
 # Purpose: Validate RAG pipeline orchestration in isolation.
 # Description: Verify component call order, generated answers, input validation,
 # behavior when retrieval produces no usable context, request_id context
-# lifecycle, end-to-end log correlation, and response caching integration.
+# lifecycle, end-to-end log correlation, response caching, and query_stream.
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ def components() -> tuple[MagicMock, MagicMock, MagicMock, MagicMock]:
     answer_generator = MagicMock(spec=AnswerGenerator)
     answer_generator.model_name = "llama3.2:3b"
     answer_generator.last_ttft_ms = None
+    answer_generator.last_latency_ms = 0.0
     answer_generator.last_token_usage = TokenUsage()
 
     return retriever, context_builder, prompt_builder, answer_generator
@@ -494,3 +495,84 @@ def test_query_cache_bypassed_when_no_cache_injected(
     assert telemetry.cache.hit is False
     assert telemetry.cache.status == "bypassed"
     assert telemetry.cache.lookup_latency_ms == 0.0
+
+
+def test_query_stream_yields_chunks_and_records_telemetry(
+    components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Verify query_stream yields tokens dynamically and records telemetry."""
+    retriever, context_builder, prompt_builder, answer_generator = components
+    pipeline = RAGPipeline(
+        retriever=retriever,
+        context_builder=context_builder,
+        prompt_builder=prompt_builder,
+        answer_generator=answer_generator,
+    )
+
+    retriever.retrieve.return_value = [Document(page_content="Context text.")]
+    context_builder.build.return_value = "Formatted context."
+    prompt_builder.build.return_value = "Prompt."
+
+    answer_generator.stream_generate.return_value = iter(
+        ["Streamed ", "token ", "chunks."]
+    )
+    answer_generator.last_ttft_ms = 180.5
+    answer_generator.last_latency_ms = 450.0
+    answer_generator.last_token_usage = TokenUsage(
+        prompt_tokens=80,
+        generation_tokens=20,
+        total_tokens=100,
+    )
+
+    stream = pipeline.query_stream("What is RAG?", request_id="stream-req-001")
+    chunks = list(stream)
+
+    assert chunks == ["Streamed ", "token ", "chunks."]
+    telemetry = pipeline.last_telemetry
+    assert telemetry is not None
+    assert telemetry.request_id == "stream-req-001"
+    assert telemetry.llm.ttft_ms == 180.5
+    assert telemetry.llm.latency_ms == 450.0
+    assert telemetry.llm.total_tokens == 100
+    assert telemetry.llm.status == "success"
+
+
+def test_query_stream_serves_from_cache_on_hit(
+    components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Verify query_stream yields cached answer immediately on cache hit."""
+    retriever, context_builder, prompt_builder, answer_generator = components
+    cache = InMemoryResponseCache()
+    cache.set("What is RAG?", "Cached streaming answer.")
+
+    pipeline = RAGPipeline(
+        retriever=retriever,
+        context_builder=context_builder,
+        prompt_builder=prompt_builder,
+        answer_generator=answer_generator,
+        cache=cache,
+    )
+
+    stream = pipeline.query_stream(
+        "  what is rag?  ", request_id="stream-cache-hit-001"
+    )
+    chunks = list(stream)
+
+    assert chunks == ["Cached streaming answer."]
+    retriever.retrieve.assert_not_called()
+    answer_generator.stream_generate.assert_not_called()
+
+    telemetry = pipeline.last_telemetry
+    assert telemetry is not None
+    assert telemetry.cache.hit is True
+    assert telemetry.cache.status == "hit"
+
+
+def test_query_stream_rejects_empty_question(
+    pipeline: RAGPipeline,
+) -> None:
+    """Verify query_stream raises ValueError when invoked with empty input."""
+    stream = pipeline.query_stream("   ")
+
+    with pytest.raises(ValueError, match="question must not be empty"):
+        next(stream)

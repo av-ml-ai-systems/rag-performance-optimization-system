@@ -2,14 +2,15 @@
 # Path: src/rag_performance/answer_generator.py
 # Purpose: Generate natural-language answers using a local Ollama model.
 # Description: Encapsulates LangChain's Ollama integration with model
-# configuration capture, execution timing, TTFT measurement, and logging.
+# configuration capture, execution timing, TTFT measurement, and streaming.
 
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from typing import Any
 
-from langchain_ollama import ChatOllama
+from langchain_ollama import ChatOllama  # pyright: ignore[reportMissingImports]
 
 from rag_performance.logging import get_logger
 from rag_performance.telemetry import ExecutionTimer, TokenUsage
@@ -128,6 +129,62 @@ class AnswerGenerator:
             return self._generate_blocking(prompt, timer)
         return self._generate_streaming(prompt, timer)
 
+    def stream_generate(self, prompt: str) -> Iterator[str]:
+        """Yield response tokens dynamically while capturing TTFT."""
+        if not prompt.strip():
+            logger.warning("Generation rejected: prompt must not be empty")
+            raise ValueError("prompt must not be empty.")
+
+        timer = ExecutionTimer()
+        self._last_ttft_ms = None
+        accumulated: list[str] = []
+        final_chunk: Any = None
+
+        logger.info(
+            "LLM streaming iterator started "
+            "(model=%s, temp=%.2f, prompt_size_chars=%d)",
+            self._model_name,
+            self._temperature,
+            len(prompt),
+        )
+
+        try:
+            with timer:
+                stream_start = time.perf_counter()
+                for chunk in self._model.stream(prompt):
+                    final_chunk = chunk
+                    content = chunk.content
+                    if isinstance(content, str) and content:
+                        if self._last_ttft_ms is None:
+                            self._last_ttft_ms = (
+                                time.perf_counter() - stream_start
+                            ) * 1000.0
+                        accumulated.append(content)
+                        yield content
+        except Exception as exc:
+            logger.error(
+                "LLM stream generation failed: %s",
+                type(exc).__name__,
+                exc_info=True,
+            )
+            raise
+        finally:
+            self._last_latency_ms = timer.elapsed_ms
+
+        self._last_token_usage = self._extract_token_usage(final_chunk)
+        resolved_answer = "".join(accumulated).strip()
+
+        logger.info(
+            "LLM stream iterator completed "
+            "(latency_ms=%.2f, ttft_ms=%s, answer_size_chars=%d, "
+            "prompt_tokens=%s, gen_tokens=%s)",
+            self._last_latency_ms,
+            f"{self._last_ttft_ms:.2f}" if self._last_ttft_ms is not None else "None",
+            len(resolved_answer),
+            self._last_token_usage.prompt_tokens,
+            self._last_token_usage.generation_tokens,
+        )
+
     def _generate_blocking(self, prompt: str, timer: ExecutionTimer) -> str:
         """Generate response in standard blocking mode."""
         self._last_ttft_ms = None
@@ -167,44 +224,6 @@ class AnswerGenerator:
         return resolved_answer
 
     def _generate_streaming(self, prompt: str, timer: ExecutionTimer) -> str:
-        """Generate response via streaming and measure TTFT."""
-        self._last_ttft_ms = None
-        accumulated: list[str] = []
-        final_chunk: Any = None
-
-        try:
-            with timer:
-                stream_start = time.perf_counter()
-                for chunk in self._model.stream(prompt):
-                    final_chunk = chunk
-                    content = chunk.content
-                    if isinstance(content, str) and content:
-                        if self._last_ttft_ms is None:
-                            self._last_ttft_ms = (
-                                time.perf_counter() - stream_start
-                            ) * 1000.0
-                        accumulated.append(content)
-        except Exception as exc:
-            logger.error(
-                "LLM streaming generation failed: %s",
-                type(exc).__name__,
-                exc_info=True,
-            )
-            raise
-        finally:
-            self._last_latency_ms = timer.elapsed_ms
-
-        self._last_token_usage = self._extract_token_usage(final_chunk)
-        resolved_answer = "".join(accumulated).strip()
-
-        logger.info(
-            "LLM streaming completed successfully "
-            "(latency_ms=%.2f, ttft_ms=%s, answer_size_chars=%d, "
-            "prompt_tokens=%s, gen_tokens=%s)",
-            self._last_latency_ms,
-            f"{self._last_ttft_ms:.2f}" if self._last_ttft_ms is not None else "None",
-            len(resolved_answer),
-            self._last_token_usage.prompt_tokens,
-            self._last_token_usage.generation_tokens,
-        )
-        return resolved_answer
+        """Generate response via streaming internally and return full text."""
+        chunks = list(self.stream_generate(prompt))
+        return "".join(chunks).strip()
