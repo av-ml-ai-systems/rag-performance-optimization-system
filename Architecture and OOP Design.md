@@ -147,4 +147,59 @@ Phase 5 empirically proved that LLM generation accounts for 99.74% of total RAG 
 - Streaming Query Flow:
   User Query -> RAGPipeline.query_stream() -> Retriever -> ContextBuilder -> PromptBuilder -> AnswerGenerator.stream_generate() -> Yield Token Chunks (TTFT < 2.5s) -> Finalize Telemetry on Stream Close.
 
+## 8. Retrieval Optimization Architecture & OOP Design (Phase 7)
+
+### 8.1 Purpose & Motivation
+Phase 5 demonstrated that vector retrieval accounts for only 0.26% of total
+runtime (~104 ms steady-state). Consequently, retrieval optimization in
+Phase 7 is not primarily a latency-reduction effort. Instead, it is an
+information-coverage, precision, and multi-source recall optimization aimed at
+improving the relevance and compactness of context supplied to generation.
+
+### 8.2 Architectural Boundaries & Controlled Re-indexing
+- Collection Isolation: Experiments with alternative chunk sizes or embedding
+  models must never overwrite the stable baseline collection
+  (rag_knowledge_base). Dedicated experimental collections (e.g.,
+  rag_exp_chunksize_500) will be used to ensure controlled comparisons.
+- Query Parameterization: Query-time retrieval parameters (such as top-k)
+  must be configurable per query through Retriever without coupling VectorStore
+  to query-specific orchestration logic.
+- Context Efficiency: Deduplication, chunk budgeting, and source formatting
+  remain strictly encapsulated inside ContextBuilder, keeping RAGPipeline
+  decoupled from chunk transformation details.
+
+### 8.3 Component Responsibilities & Extensions
+- Retriever (src/rag_performance/retriever.py):
+  - Add optional runtime parameter k to retrieve(query, k=None).
+  - Preserves instance-level default self._k when no override is provided.
+  - Enforces input validation (k >= 1, query non-empty).
+- VectorStore (src/rag_performance/vector_store.py):
+  - Retains constructor injection for collection_name and persist_directory.
+  - Supports isolated experimental index creation without code changes.
+- TextChunker (src/rag_performance/chunking.py):
+  - Retains constructor parameterization for chunk_size and chunk_overlap.
+  - Used in isolated offline indexing scripts to evaluate alternative chunk
+    densities without altering the default baseline parameters.
+- ContextBuilder (src/rag_performance/context_builder.py):
+  - Retains max_chars_per_chunk budgeting to evaluate the synergy between
+    retrieval limits and context token footprints.
+
+### 8.4 Integration Data Flows
+- Isolated Re-indexing Flow:
+  Raw Documents -> DocumentLoader -> TextChunker (Experimental Parameters) ->
+  OllamaEmbeddingProvider -> VectorStore (Experimental Collection Name) ->
+  Dedicated Disk Index.
+- Dynamic Query Retrieval Flow:
+  User Query -> RAGPipeline -> Retriever.retrieve(query, k=override) ->
+  VectorStore.similarity_search(query, k) -> ContextBuilder.build(docs) ->
+  PromptBuilder -> AnswerGenerator.
+
+### 8.5 Quality & Sentinel Guardrails
+- EVAL-010 Protection: Parameter tuning (e.g., reducing k) must not starve
+  multi-source queries requiring both remote_work.pdf and it_security.md.
+- EVAL-003 Protection: Chunk adjustments must not fragment travel policy rules
+  such that mandatory manager approval details are omitted.
+- EVAL-012 Protection: Retrieval changes must maintain proper negative
+  constraint adherence on unanswerable questions without inducing hallucination.
+
 
