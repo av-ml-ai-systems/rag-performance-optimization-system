@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,12 @@ class FakePipeline:
             total_latency_ms=42.5,
         )
         return f"Answer to: {question}"
+
+    def query_stream(
+        self, question: str, request_id: str | None = None
+    ) -> Iterator[str]:
+        """Simulate streaming query execution."""
+        yield self.query(question, request_id=request_id)
 
 
 def test_stores_satisfy_repository_protocol(tmp_path: Path) -> None:

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any, Protocol
 
 from rag_performance.logging import get_logger
@@ -24,7 +25,13 @@ class ObservablePipeline(Protocol):
         ...
 
     def query(self, question: str, request_id: str | None = None) -> str:
-        """Execute a query and return the generated answer."""
+        """Execute a blocking query and return the generated answer."""
+        ...
+
+    def query_stream(
+        self, question: str, request_id: str | None = None
+    ) -> Iterator[str]:
+        """Execute a streaming query and yield generated tokens."""
         ...
 
 
@@ -57,6 +64,20 @@ class MetricsCollector:
         """Execute a pipeline query and persist its resulting telemetry."""
         try:
             return pipeline.query(question, request_id=request_id)
+        finally:
+            telemetry = pipeline.last_telemetry
+            if telemetry is not None:
+                self._store.save(telemetry)
+
+    def run_and_collect_stream(
+        self,
+        pipeline: ObservablePipeline,
+        question: str,
+        request_id: str | None = None,
+    ) -> Iterator[str]:
+        """Execute a streaming query and persist telemetry on completion."""
+        try:
+            yield from pipeline.query_stream(question, request_id=request_id)
         finally:
             telemetry = pipeline.last_telemetry
             if telemetry is not None:

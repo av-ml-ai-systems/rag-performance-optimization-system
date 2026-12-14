@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from rag_performance.answer_generator import AnswerGenerator
+from rag_performance.caching import InMemoryResponseCache
 from rag_performance.context_builder import ContextBuilder
 from rag_performance.embeddings import OllamaEmbeddingProvider
 from rag_performance.logging import get_logger
@@ -33,8 +34,8 @@ from rag_performance.vector_store import VectorStore
 logger = get_logger(__name__)
 
 DEFAULT_QUESTIONS_PATH = Path("data/evaluation/questions.jsonl")
-DEFAULT_BASELINE_METRICS_PATH = Path("data/telemetry/baseline_metrics.jsonl")
-DEFAULT_BASELINE_REPORT_PATH = Path("data/telemetry/baseline_report.json")
+DEFAULT_METRICS_PATH = Path("data/telemetry/optimized_metrics.jsonl")
+DEFAULT_REPORT_PATH = Path("data/telemetry/optimized_report.json")
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,7 @@ class ObservabilityBaselineRunner:
         cases: list[EvaluationCase],
         reset_store: bool = True,
         progress_callback: Callable[[str], None] | None = None,
+        use_stream: bool = False,
     ) -> PerformanceReport:
         """Execute evaluation cases and return an aggregated report."""
         if reset_store:
@@ -101,11 +103,19 @@ class ObservabilityBaselineRunner:
             if progress_callback is not None:
                 progress_callback(f"[{index}/{total}] Running {case.eval_id}...")
             try:
-                self._collector.run_and_collect(
-                    pipeline=self._pipeline,
-                    question=case.question,
-                    request_id=case.eval_id,
-                )
+                if use_stream:
+                    stream = self._collector.run_and_collect_stream(
+                        pipeline=self._pipeline,
+                        question=case.question,
+                        request_id=case.eval_id,
+                    )
+                    list(stream)
+                else:
+                    self._collector.run_and_collect(
+                        pipeline=self._pipeline,
+                        question=case.question,
+                        request_id=case.eval_id,
+                    )
             except Exception as exc:
                 logger.warning(
                     "Evaluation query failed (eval_id=%s, error=%s)",
@@ -125,8 +135,8 @@ class ObservabilityBaselineRunner:
         return self._aggregator.aggregate(records)
 
 
-def run_baseline_cli() -> None:
-    """Execute the 12-question baseline observability collection via CLI."""
+def run_optimized_cli() -> None:
+    """Execute the benchmark with all generation optimizations enabled."""
     embedding_provider = OllamaEmbeddingProvider(model="nomic-embed-text:latest")
     vector_store = VectorStore(
         embedding_provider=embedding_provider,
@@ -134,23 +144,19 @@ def run_baseline_cli() -> None:
         persist_directory="data/chroma_db",
     )
 
-    doc_count = vector_store.count_documents()
-    if doc_count == 0:
-        raise RuntimeError(
-            "ChromaDB collection 'rag_knowledge_base' in data/chroma_db "
-            "is empty. Ingest documents before running baseline collection."
-        )
-
-    print(f"Connected to ChromaDB (records={doc_count}).")
-
     pipeline = RAGPipeline(
         retriever=Retriever(vector_store=vector_store, k=4),
-        context_builder=ContextBuilder(),
-        prompt_builder=PromptBuilder(),
-        answer_generator=AnswerGenerator(model="llama3.2:3b"),
+        context_builder=ContextBuilder(max_chars_per_chunk=550),
+        prompt_builder=PromptBuilder(concise=True),
+        answer_generator=AnswerGenerator(
+            model="llama3.2:3b",
+            temperature=0.0,
+            stream=True,
+        ),
+        cache=InMemoryResponseCache(),
     )
 
-    store = JsonlMetricsStore(DEFAULT_BASELINE_METRICS_PATH)
+    store = JsonlMetricsStore(DEFAULT_METRICS_PATH)
     collector = MetricsCollector(store=store)
     runner = ObservabilityBaselineRunner(
         pipeline=pipeline,
@@ -158,20 +164,27 @@ def run_baseline_cli() -> None:
     )
 
     cases = runner.load_evaluation_cases(DEFAULT_QUESTIONS_PATH)
-    print(f"Loaded {len(cases)} evaluation queries. Starting execution...")
+    print("--- Phase 6: Optimized Benchmark Execution ---")
+    print(f"Connected to ChromaDB (records={vector_store.count_documents()})")
+    print(f"Loaded {len(cases)} queries. Using Full Optimization.")
 
-    report = runner.run(cases=cases, reset_store=True, progress_callback=print)
+    report = runner.run(
+        cases=cases,
+        reset_store=True,
+        progress_callback=print,
+        use_stream=True,
+    )
 
-    DEFAULT_BASELINE_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DEFAULT_BASELINE_REPORT_PATH.write_text(
+    DEFAULT_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DEFAULT_REPORT_PATH.write_text(
         json.dumps(report.to_dict(), indent=2),
         encoding="utf-8",
     )
 
     print("\n" + report.format_text())
-    print(f"\nSaved telemetry dataset to: {DEFAULT_BASELINE_METRICS_PATH}")
-    print(f"Saved baseline report to: {DEFAULT_BASELINE_REPORT_PATH}")
+    print(f"\nSaved optimized dataset to: {DEFAULT_METRICS_PATH}")
+    print(f"Saved optimized report to: {DEFAULT_REPORT_PATH}")
 
 
 if __name__ == "__main__":
-    run_baseline_cli()
+    run_optimized_cli()

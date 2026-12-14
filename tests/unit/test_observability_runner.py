@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,12 @@ class FakeRunnerPipeline:
             ),
         )
         return f"Answer: {question}"
+
+    def query_stream(
+        self, question: str, request_id: str | None = None
+    ) -> Iterator[str]:
+        """Simulate streaming query execution."""
+        yield self.query(question, request_id=request_id)
 
 
 def test_load_evaluation_cases_parses_jsonl(tmp_path: Path) -> None:
