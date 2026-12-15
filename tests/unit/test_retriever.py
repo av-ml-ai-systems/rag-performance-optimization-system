@@ -1,8 +1,10 @@
 # Module: test_retriever
-# Path: tests/test_retriever.py
+# Path: tests/unit/test_retriever.py
 # Purpose: Validate Retriever behavior independently of ChromaDB.
 # Description: Test configuration, query validation, document retrieval,
-# and delegation to the injected VectorStore.
+# and delegation to the injected VectorStore with runtime k overrides.
+
+from __future__ import annotations
 
 from unittest.mock import MagicMock
 
@@ -47,17 +49,48 @@ def test_retriever_uses_configured_result_limit(
     )
 
 
+def test_retriever_supports_runtime_k_override(
+    vector_store: MagicMock,
+) -> None:
+    """Verify per-query k override takes precedence over default k."""
+    retriever = Retriever(vector_store=vector_store, k=4)
+
+    retriever.retrieve("What is security?", k=5)
+
+    vector_store.similarity_search.assert_called_once_with(
+        query="What is security?",
+        k=5,
+    )
+
+
 @pytest.mark.parametrize("k", [0, -1])
 def test_retriever_rejects_invalid_result_limit(
     vector_store: MagicMock,
     k: int,
 ) -> None:
-    """Verify k must be a positive integer."""
+    """Verify k must be a positive integer upon initialization."""
     with pytest.raises(
         ValueError,
         match="k must be greater than or equal to 1",
     ):
         Retriever(vector_store=vector_store, k=k)
+
+    vector_store.similarity_search.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid_k", [0, -1])
+def test_retriever_rejects_invalid_runtime_k(
+    vector_store: MagicMock,
+    invalid_k: int,
+) -> None:
+    """Verify runtime override k must be a positive integer."""
+    retriever = Retriever(vector_store=vector_store, k=4)
+
+    with pytest.raises(
+        ValueError,
+        match="k must be greater than or equal to 1",
+    ):
+        retriever.retrieve("Query", k=invalid_k)
 
     vector_store.similarity_search.assert_not_called()
 

@@ -44,8 +44,8 @@ exclude = [
     "**/__pycache__",
     ".venv",
 ]
-venvPath = "C:\\Users\\User\\anaconda3\\envs"
-venv = "agent_env"
+venvPath = "."
+venv = ".venv"
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 reportUnknownMemberType = "none"

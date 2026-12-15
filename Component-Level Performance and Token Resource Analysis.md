@@ -80,3 +80,11 @@
 - Architectural Mandate for Optimization:
   - Attempting to optimize context assembly or prompt formatting would be premature and inconsequential.
   - Performance optimization efforts in subsequent phases must focus strictly on the LLM generation stage (streaming TTFT, response caching, and prompt/context token compression).
+
+## 2.1 Retrieval k-Sensitivity & Multi-Source Coverage Findings (EXP-06)
+- Empirical Test on Multi-Source Sentinel EVAL-010:
+  - k = 2, 3, 4: Retrieved 100% remote_work.pdf chunks. it_security.md was entirely crowded out of the top results due to vector distance ranking.
+  - k = 5: Successfully captured it_security.md as the 5th chunk.
+- Architectural Implication:
+  - Lowering top-k below 4 to save prompt tokens introduces an unacceptable risk of source starvation on multi-policy queries. 
+  - Validates that top-k cannot be reduced without compromising factual coverage on cross-document synthesis tasks.
