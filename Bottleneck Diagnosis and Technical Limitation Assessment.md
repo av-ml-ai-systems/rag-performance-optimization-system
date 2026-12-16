@@ -4,32 +4,38 @@
 - Tier 1 — Dominant Structural Bottleneck (LLM Generation):
   - Mean Latency: 63,891.86 ms (~63.89 s).
   - Share of Total Runtime: 99.74%.
-  - Architectural Impact: Generation latency is the sole structural impediment to system responsiveness. Any optimization that does not address model inference will fail to produce noticeable end-to-end gains.
 - Tier 2 — Secondary Operational Cost (Document Retrieval):
-  - Mean Latency: 166.65 ms (steady-state mean: 104.12 ms; median: 102.00 ms).
+  - Mean Latency: 166.65 ms.
   - Share of Total Runtime: 0.26%.
-  - Architectural Impact: Vector search in ChromaDB is two orders of magnitude faster than generation. It represents a necessary operational cost that is already sub-second and predictable.
 - Tier 3 — Negligible In-Memory Operations (Context, Prompt, & Orchestration):
-  - Context Construction: Mean 0.0281 ms (< 0.0001%).
-  - Prompt Construction: Mean 0.0086 ms (< 0.0001%).
-  - Pipeline & Telemetry Overhead: Mean 0.0440 ms (< 0.0001%).
-  - Combined Tier 3 Latency: 0.0807 ms total.
-  - Architectural Impact: In-memory string operations in Python contribute zero perceptible latency. Optimizing string manipulation would yield no measurable real-world improvement.
+  - Combined Latency: 0.0807 ms total (< 0.0001%).
 
 ## 2. Performance Correlations & Workload Scaling
 - Output Tokens vs. Generation Latency (Strong Positive Correlation: r = 0.8066):
-  - Empirical proof that wall-clock generation time is tightly coupled to completion length.
-  - Generative decoding on local hardware runs at ~2.24 tokens/sec, meaning each additional 100 output tokens adds ~45 seconds of generation time.
+  - Generative decoding runs at ~2.24 tokens/sec on local hardware; each 100 output tokens adds ~45 seconds.
 - Input Context Size vs. Prefill Cost (Constant Baseline):
-  - Input prompt tokens remained tightly bounded (mean 965.33 tokens, min 904, max 1,011).
-  - This establishes a predictable, fixed computational floor (prefill phase) that every query must incur before token decoding begins.
+  - Input prompt tokens remain bounded (~965 tokens), creating a predictable prefill floor for every query.
 
 ## 3. Symptom vs. Structural Cause Diagnosis
-- Symptom: Evolving Retrieval Latency Spike (EVAL-001 at 854.51 ms):
-  - Initial embedding retrieval on EVAL-001 showed an 8x latency increase compared to steady-state queries (~104 ms).
-  - Diagnosis: A transient symptom of model lazy-loading (cold start) during the first Ollama embedding execution. It does not recur on subsequent warm queries and does not warrant architectural re-engineering.
+- Symptom: Retrieval Latency Spike (EVAL-001 at 854.51 ms):
+  - Diagnosis: Transient model lazy-loading (cold start). Does not recur and does not warrant re-engineering.
 - Structural Cause: Local Hardware Token Generation Rate (~2.24 tokens/sec):
-  - The core 64-second average query duration stems from the underlying CPU/RAM inference speed of the local 3B model decoding loop.
-  - Diagnosis: A permanent structural limitation of local unaccelerated LLM execution. Solving this requires architectural interventions (such as caching identical queries or improving perceived responsiveness via streaming) rather than minor configuration tweaks.
+  - Diagnosis: Permanent hardware constraint of local 3B model inference. Solutions require architectural interventions like caching and streaming.
 
-saved, let's continue
+## 4. Formal Exclusion of Non-Bottleneck Components
+- ChromaDB Vector Search: Excluded (0.26% of runtime).
+- In-Memory Python Operations (Context/Prompt formatting): Excluded (< 0.0001% of runtime).
+- Observability Infrastructure: Excluded (< 0.0001% of runtime).
+
+## 5. Quality-Performance Boundaries & Sentinel Guardrails
+- Core Rule: Optimization must never degrade grounding, source attribution, or safety.
+- Sentinel Protections:
+  - EVAL-003 (Travel): Preserve manager approval details.
+  - EVAL-010 (Security): Preserve cross-source retrieval.
+  - EVAL-012 (Out-of-Corpus): Preserve refusal instructions.
+
+## 6. Chunking & Embedding Efficiency Audit
+- Current Strategy: 1000/200 split, Nomic Embed Text.
+- Chunking: 122 chunks total, ~896 chars/chunk (90% density). Highly efficient.
+- Embedding Performance: ~0.76s per chunk (92s for whole corpus). Offline batch cost, not a runtime bottleneck.
+- Architectural Verdict: No changes recommended for ingestion/chunking. Future efforts remain focused on generation and caching.
