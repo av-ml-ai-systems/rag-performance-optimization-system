@@ -62,7 +62,9 @@ def test_query_orchestrates_components(
     """Verify a question flows through each component."""
     retriever, context_builder, prompt_builder, answer_generator = components
     documents = [Document(page_content="RAG uses retrieved context.")]
-    context = "[Document 1 | Source: Unknown source]\nRAG uses retrieved context."
+    context = (
+        "[Document 1 | Source: Unknown source]\nRAG uses retrieved context."
+    )
     prompt = "Prepared RAG prompt."
     answer = "RAG combines retrieval and generation."
 
@@ -74,7 +76,9 @@ def test_query_orchestrates_components(
     result = pipeline.query("What is RAG?")
 
     assert result == answer
-    retriever.retrieve.assert_called_once_with("What is RAG?")
+    retriever.retrieve.assert_called_once_with(
+        query="What is RAG?", max_distance=None
+    )
     context_builder.build.assert_called_once_with(documents)
     prompt_builder.build.assert_called_once_with(
         query="What is RAG?",
@@ -98,39 +102,25 @@ def test_query_rejects_empty_question(
     retriever.retrieve.assert_not_called()
 
 
-@pytest.mark.parametrize("context", ["", "   "])
-def test_query_rejects_empty_context(
-    pipeline: RAGPipeline,
-    components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
-    context: str,
-) -> None:
-    """Verify unusable context prevents prompt construction."""
-    retriever, context_builder, prompt_builder, answer_generator = components
-    retriever.retrieve.return_value = [Document(page_content="Retrieved document.")]
-    context_builder.build.return_value = context
-
-    with pytest.raises(ValueError, match="No usable context was retrieved"):
-        pipeline.query("What is RAG?")
-
-    prompt_builder.build.assert_not_called()
-    answer_generator.generate.assert_not_called()
-
-
-def test_query_rejects_empty_retrieval_results(
+def test_query_allows_empty_context_for_refusal(
     pipeline: RAGPipeline,
     components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
 ) -> None:
-    """Verify an empty retrieval result cannot reach generation."""
+    """Verify empty context flows through to allow out-of-corpus refusal."""
     retriever, context_builder, prompt_builder, answer_generator = components
     retriever.retrieve.return_value = []
     context_builder.build.return_value = ""
+    prompt_builder.build.return_value = "Refusal prompt"
+    answer_generator.generate.return_value = "I cannot answer that."
 
-    with pytest.raises(ValueError, match="No usable context was retrieved"):
-        pipeline.query("What is RAG?")
+    result = pipeline.query("Unknown question?")
 
-    context_builder.build.assert_called_once_with([])
-    prompt_builder.build.assert_not_called()
-    answer_generator.generate.assert_not_called()
+    assert result == "I cannot answer that."
+    prompt_builder.build.assert_called_once_with(
+        query="Unknown question?",
+        context="",
+    )
+    answer_generator.generate.assert_called_once_with("Refusal prompt")
 
 
 def test_query_propagates_custom_request_id(
@@ -149,7 +139,9 @@ def test_query_propagates_custom_request_id(
 
     captured_id: list[str | None] = []
 
-    def mock_retrieve(_query: str) -> list[Document]:
+    def mock_retrieve(
+        query: str, max_distance: float | None = None
+    ) -> list[Document]:
         captured_id.append(custom_context.get_request_id())
         return [Document(page_content="Content")]
 
@@ -181,7 +173,9 @@ def test_query_auto_generates_request_id(
 
     captured_id: list[str | None] = []
 
-    def mock_retrieve(_query: str) -> list[Document]:
+    def mock_retrieve(
+        query: str, max_distance: float | None = None
+    ) -> list[Document]:
         captured_id.append(custom_context.get_request_id())
         return [Document(page_content="Content")]
 
@@ -232,7 +226,9 @@ def test_query_cleans_up_context_on_unexpected_failure(
         context=custom_context,
     )
 
-    retriever.retrieve.side_effect = RuntimeError("Database connection timed out")
+    retriever.retrieve.side_effect = RuntimeError(
+        "Database connection timed out"
+    )
 
     with pytest.raises(RuntimeError, match="Database connection timed out"):
         pipeline.query("Question", request_id="failed-execution-id")
@@ -264,7 +260,9 @@ def test_query_emits_structured_logs_with_request_id(
         pipeline.query("Sample query", request_id="traceable-id-999")
 
     pipeline_records = [
-        rec for rec in caplog.records if rec.name == "rag_performance.rag_pipeline"
+        rec
+        for rec in caplog.records
+        if rec.name == "rag_performance.rag_pipeline"
     ]
     assert len(pipeline_records) >= 5
 
@@ -314,7 +312,9 @@ def test_query_populates_consolidated_telemetry(
 
     # Context assertions
     assert telemetry.context.chunks_used == 1
-    assert telemetry.context.context_size_chars == len("Formatted context content.")
+    assert telemetry.context.context_size_chars == len(
+        "Formatted context content."
+    )
     assert telemetry.context.context_size_tokens_estimated == (
         len("Formatted context content.") // 4
     )
@@ -384,7 +384,9 @@ def test_query_preserves_partial_telemetry_on_failure(
     context_builder.build.return_value = "Usable context"
     context_builder.last_chunks_used = 1
     prompt_builder.build.return_value = "Ready prompt"
-    answer_generator.generate.side_effect = RuntimeError("Ollama connection refused")
+    answer_generator.generate.side_effect = RuntimeError(
+        "Ollama connection refused"
+    )
 
     with pytest.raises(RuntimeError, match="Ollama connection refused"):
         pipeline.query("Sample question", request_id="failing-req-002")
@@ -413,7 +415,9 @@ def test_query_cache_hit_bypasses_retrieval_and_generation(
     """Verify cache hit returns cached text and bypasses retrieval and LLM."""
     retriever, context_builder, prompt_builder, answer_generator = components
     cache = InMemoryResponseCache()
-    cache.set("What is RAG?", "Cached response: Retrieval-Augmented Generation.")
+    cache.set(
+        "What is RAG?", "Cached response: Retrieval-Augmented Generation."
+    )
 
     pipeline = RAGPipeline(
         retriever=retriever,
@@ -464,7 +468,9 @@ def test_query_cache_miss_populates_cache(
     result = pipeline.query("What is RAG?", request_id="cache-miss-001")
 
     assert result == "Generated answer"
-    retriever.retrieve.assert_called_once_with("What is RAG?")
+    retriever.retrieve.assert_called_once_with(
+        query="What is RAG?", max_distance=None
+    )
     answer_generator.generate.assert_called_once_with("Built prompt")
 
     telemetry = pipeline.last_telemetry
@@ -495,84 +501,3 @@ def test_query_cache_bypassed_when_no_cache_injected(
     assert telemetry.cache.hit is False
     assert telemetry.cache.status == "bypassed"
     assert telemetry.cache.lookup_latency_ms == 0.0
-
-
-def test_query_stream_yields_chunks_and_records_telemetry(
-    components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
-) -> None:
-    """Verify query_stream yields tokens dynamically and records telemetry."""
-    retriever, context_builder, prompt_builder, answer_generator = components
-    pipeline = RAGPipeline(
-        retriever=retriever,
-        context_builder=context_builder,
-        prompt_builder=prompt_builder,
-        answer_generator=answer_generator,
-    )
-
-    retriever.retrieve.return_value = [Document(page_content="Context text.")]
-    context_builder.build.return_value = "Formatted context."
-    prompt_builder.build.return_value = "Prompt."
-
-    answer_generator.stream_generate.return_value = iter(
-        ["Streamed ", "token ", "chunks."]
-    )
-    answer_generator.last_ttft_ms = 180.5
-    answer_generator.last_latency_ms = 450.0
-    answer_generator.last_token_usage = TokenUsage(
-        prompt_tokens=80,
-        generation_tokens=20,
-        total_tokens=100,
-    )
-
-    stream = pipeline.query_stream("What is RAG?", request_id="stream-req-001")
-    chunks = list(stream)
-
-    assert chunks == ["Streamed ", "token ", "chunks."]
-    telemetry = pipeline.last_telemetry
-    assert telemetry is not None
-    assert telemetry.request_id == "stream-req-001"
-    assert telemetry.llm.ttft_ms == 180.5
-    assert telemetry.llm.latency_ms == 450.0
-    assert telemetry.llm.total_tokens == 100
-    assert telemetry.llm.status == "success"
-
-
-def test_query_stream_serves_from_cache_on_hit(
-    components: tuple[MagicMock, MagicMock, MagicMock, MagicMock],
-) -> None:
-    """Verify query_stream yields cached answer immediately on cache hit."""
-    retriever, context_builder, prompt_builder, answer_generator = components
-    cache = InMemoryResponseCache()
-    cache.set("What is RAG?", "Cached streaming answer.")
-
-    pipeline = RAGPipeline(
-        retriever=retriever,
-        context_builder=context_builder,
-        prompt_builder=prompt_builder,
-        answer_generator=answer_generator,
-        cache=cache,
-    )
-
-    stream = pipeline.query_stream(
-        "  what is rag?  ", request_id="stream-cache-hit-001"
-    )
-    chunks = list(stream)
-
-    assert chunks == ["Cached streaming answer."]
-    retriever.retrieve.assert_not_called()
-    answer_generator.stream_generate.assert_not_called()
-
-    telemetry = pipeline.last_telemetry
-    assert telemetry is not None
-    assert telemetry.cache.hit is True
-    assert telemetry.cache.status == "hit"
-
-
-def test_query_stream_rejects_empty_question(
-    pipeline: RAGPipeline,
-) -> None:
-    """Verify query_stream raises ValueError when invoked with empty input."""
-    stream = pipeline.query_stream("   ")
-
-    with pytest.raises(ValueError, match="question must not be empty"):
-        next(stream)

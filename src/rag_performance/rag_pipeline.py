@@ -2,7 +2,7 @@
 # Path: src/rag_performance/rag_pipeline.py
 # Purpose: Orchestrate the complete RAG query pipeline.
 # Description: Coordinate retrieval, context construction, prompt preparation,
-# and answer generation with request correlation, caching, timing, and streaming.
+# and answer generation with request correlation, caching, timing, and max_distance.
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ class RAGPipeline:
         answer_generator: AnswerGenerator,
         context: RequestContext | None = None,
         cache: ResponseCache | None = None,
+        max_distance: float | None = None,
     ) -> None:
         """Initialize the pipeline with its required components."""
         self._retriever = retriever
@@ -40,6 +41,7 @@ class RAGPipeline:
         self._answer_generator = answer_generator
         self._context = context or default_context
         self._cache = cache
+        self._max_distance = max_distance
         self._logger = get_logger(__name__, context=self._context)
         self._last_latencies: ComponentLatencies | None = None
         self._last_telemetry: RequestTelemetry | None = None
@@ -48,6 +50,11 @@ class RAGPipeline:
     def cache(self) -> ResponseCache | None:
         """Return the injected response cache, or None if disabled."""
         return self._cache
+
+    @property
+    def max_distance(self) -> float | None:
+        """Return the configured maximum retrieval distance threshold."""
+        return self._max_distance
 
     @property
     def last_latencies(self) -> ComponentLatencies | None:
@@ -71,7 +78,9 @@ class RAGPipeline:
             self._logger.info("RAG query pipeline execution started")
 
             if not question.strip():
-                self._logger.warning("Query rejected: question must not be empty")
+                self._logger.warning(
+                    "Query rejected: question must not be empty"
+                )
                 telemetry.error.occurred = True
                 telemetry.error.stage = "validation"
                 telemetry.error.message = "question must not be empty."
@@ -85,12 +94,15 @@ class RAGPipeline:
                     if self._cache is not None:
                         with ExecutionTimer() as cache_timer:
                             cached_answer = self._cache.get(question)
-                        telemetry.cache.lookup_latency_ms = cache_timer.elapsed_ms
+                        telemetry.cache.lookup_latency_ms = (
+                            cache_timer.elapsed_ms
+                        )
                         if cached_answer is not None:
                             telemetry.cache.hit = True
                             telemetry.cache.status = "hit"
                             self._logger.info(
-                                "RAG query served from cache (lookup_ms=%.2f)",
+                                "RAG query served from cache "
+                                "(lookup_ms=%.2f)",
                                 telemetry.cache.lookup_latency_ms,
                             )
                             return cached_answer
@@ -103,14 +115,18 @@ class RAGPipeline:
                     current_stage = "retrieval"
                     telemetry.retrieval.k_configured = self._retriever.k
                     with ExecutionTimer() as timer:
-                        documents = self._retriever.retrieve(question)
+                        documents = self._retriever.retrieve(
+                            query=question,
+                            max_distance=self._max_distance,
+                        )
                     latencies.retrieval_ms = timer.elapsed_ms
                     telemetry.retrieval.latency_ms = timer.elapsed_ms
                     telemetry.retrieval.documents_retrieved = len(documents)
                     telemetry.retrieval.status = "success"
 
                     self._logger.info(
-                        "Retrieval completed (documents_retrieved=%d, latency_ms=%.2f)",
+                        "Retrieval completed "
+                        "(documents_retrieved=%d, latency_ms=%.2f)",
                         len(documents),
                         latencies.retrieval_ms,
                     )
@@ -125,13 +141,15 @@ class RAGPipeline:
                         self._context_builder.last_chunks_used
                     )
                     telemetry.context.context_size_chars = len(context)
-                    telemetry.context.context_size_tokens_estimated = len(context) // 4
+                    telemetry.context.context_size_tokens_estimated = (
+                        len(context) // 4
+                    )
 
                     if not context.strip():
-                        self._logger.warning(
-                            "Context construction yielded empty context"
+                        self._logger.info(
+                            "Context construction yielded empty context "
+                            "(allowing out-of-corpus refusal)"
                         )
-                        raise ValueError("No usable context was retrieved.")
 
                     self._logger.info(
                         "Context construction completed "
@@ -166,11 +184,14 @@ class RAGPipeline:
                     telemetry.llm.latency_ms = timer.elapsed_ms
                     telemetry.llm.status = "success"
 
-                    # Populate extracted metrics from AnswerGenerator
-                    telemetry.llm.ttft_ms = self._answer_generator.last_ttft_ms
+                    telemetry.llm.ttft_ms = (
+                        self._answer_generator.last_ttft_ms
+                    )
                     tokens = self._answer_generator.last_token_usage
                     telemetry.llm.prompt_tokens = tokens.prompt_tokens
-                    telemetry.llm.generation_tokens = tokens.generation_tokens
+                    telemetry.llm.generation_tokens = (
+                        tokens.generation_tokens
+                    )
                     telemetry.llm.total_tokens = tokens.total_tokens
 
                     self._logger.info(
@@ -178,7 +199,6 @@ class RAGPipeline:
                         latencies.generation_ms,
                     )
 
-                    # Populate cache on successful generation
                     if self._cache is not None:
                         self._cache.set(question, answer)
 
@@ -220,7 +240,9 @@ class RAGPipeline:
 
         with self._context.scope(request_id) as active_id:
             telemetry.request_id = active_id
-            self._logger.info("RAG streaming query pipeline execution started")
+            self._logger.info(
+                "RAG streaming query pipeline execution started"
+            )
 
             if not question.strip():
                 self._logger.warning(
@@ -239,7 +261,9 @@ class RAGPipeline:
                     if self._cache is not None:
                         with ExecutionTimer() as cache_timer:
                             cached_answer = self._cache.get(question)
-                        telemetry.cache.lookup_latency_ms = cache_timer.elapsed_ms
+                        telemetry.cache.lookup_latency_ms = (
+                            cache_timer.elapsed_ms
+                        )
                         if cached_answer is not None:
                             telemetry.cache.hit = True
                             telemetry.cache.status = "hit"
@@ -259,14 +283,18 @@ class RAGPipeline:
                     current_stage = "retrieval"
                     telemetry.retrieval.k_configured = self._retriever.k
                     with ExecutionTimer() as timer:
-                        documents = self._retriever.retrieve(question)
+                        documents = self._retriever.retrieve(
+                            query=question,
+                            max_distance=self._max_distance,
+                        )
                     latencies.retrieval_ms = timer.elapsed_ms
                     telemetry.retrieval.latency_ms = timer.elapsed_ms
                     telemetry.retrieval.documents_retrieved = len(documents)
                     telemetry.retrieval.status = "success"
 
                     self._logger.info(
-                        "Retrieval completed (documents_retrieved=%d, latency_ms=%.2f)",
+                        "Retrieval completed "
+                        "(documents_retrieved=%d, latency_ms=%.2f)",
                         len(documents),
                         latencies.retrieval_ms,
                     )
@@ -281,13 +309,15 @@ class RAGPipeline:
                         self._context_builder.last_chunks_used
                     )
                     telemetry.context.context_size_chars = len(context)
-                    telemetry.context.context_size_tokens_estimated = len(context) // 4
+                    telemetry.context.context_size_tokens_estimated = (
+                        len(context) // 4
+                    )
 
                     if not context.strip():
-                        self._logger.warning(
-                            "Context construction yielded empty context"
+                        self._logger.info(
+                            "Context construction yielded empty context "
+                            "(allowing out-of-corpus refusal)"
                         )
-                        raise ValueError("No usable context was retrieved.")
 
                     self._logger.info(
                         "Context construction completed "
@@ -316,18 +346,28 @@ class RAGPipeline:
                     # Stage 4: Answer Generation (Streaming)
                     current_stage = "llm"
                     telemetry.llm.model = self._answer_generator.model_name
-                    for chunk in self._answer_generator.stream_generate(prompt):
+                    for chunk in self._answer_generator.stream_generate(
+                        prompt
+                    ):
                         accumulated.append(chunk)
                         yield chunk
 
-                    latencies.generation_ms = self._answer_generator.last_latency_ms
-                    telemetry.llm.latency_ms = self._answer_generator.last_latency_ms
-                    telemetry.llm.ttft_ms = self._answer_generator.last_ttft_ms
+                    latencies.generation_ms = (
+                        self._answer_generator.last_latency_ms
+                    )
+                    telemetry.llm.latency_ms = (
+                        self._answer_generator.last_latency_ms
+                    )
+                    telemetry.llm.ttft_ms = (
+                        self._answer_generator.last_ttft_ms
+                    )
                     telemetry.llm.status = "success"
 
                     tokens = self._answer_generator.last_token_usage
                     telemetry.llm.prompt_tokens = tokens.prompt_tokens
-                    telemetry.llm.generation_tokens = tokens.generation_tokens
+                    telemetry.llm.generation_tokens = (
+                        tokens.generation_tokens
+                    )
                     telemetry.llm.total_tokens = tokens.total_tokens
 
                     self._logger.info(

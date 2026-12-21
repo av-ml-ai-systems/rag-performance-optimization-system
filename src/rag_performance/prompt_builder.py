@@ -26,20 +26,22 @@ class PromptBuilder:
     def build(self, query: str, context: str) -> str:
         """Construct a prompt from a user query and context."""
         if not query.strip():
-            logger.warning("Prompt construction rejected: query must not be empty")
+            logger.warning(
+                "Prompt construction rejected: query must not be empty"
+            )
             raise ValueError("query must not be empty.")
 
-        if not context.strip():
-            logger.warning("Prompt construction rejected: context must not be empty")
-            raise ValueError("context must not be empty.")
+        # Allow empty context for out-of-corpus refusal handling
+        safe_context = context.strip() if context.strip() else "No context available."
 
         if self._concise:
-            prompt = self._build_concise(query.strip(), context.strip())
+            prompt = self._build_concise(query.strip(), safe_context)
         else:
-            prompt = self._build_baseline(query.strip(), context.strip())
+            prompt = self._build_baseline(query.strip(), safe_context)
 
         logger.info(
-            "Prompt construction completed (prompt_size_chars=%d, concise=%s)",
+            "Prompt construction completed (prompt_size_chars=%d, "
+            "concise=%s)",
             len(prompt),
             self._concise,
         )
@@ -59,7 +61,7 @@ class PromptBuilder:
             "- Distinguish mandatory rules from recommendations.\n"
             "- Do not invent facts or make assumptions.\n"
             "- If the context does not contain enough information, "
-            "say so clearly.\n"
+            "state so clearly.\n"
             "- Cite the source document.\n\n"
             f"Context:\n{context}\n\n"
             f"Question:\n{query}\n\n"

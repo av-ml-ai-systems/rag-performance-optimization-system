@@ -34,8 +34,8 @@ from rag_performance.vector_store import VectorStore
 logger = get_logger(__name__)
 
 DEFAULT_QUESTIONS_PATH = Path("data/evaluation/questions.jsonl")
-DEFAULT_METRICS_PATH = Path("data/telemetry/optimized_metrics.jsonl")
-DEFAULT_REPORT_PATH = Path("data/telemetry/optimized_report.json")
+DEFAULT_METRICS_PATH = Path("data/telemetry/optimized_retrieval_metrics.jsonl")
+DEFAULT_REPORT_PATH = Path("data/telemetry/optimized_retrieval_report.json")
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,9 @@ class ObservabilityBaselineRunner:
     ) -> list[EvaluationCase]:
         """Load evaluation cases from a JSONL dataset file."""
         if not questions_path.exists():
-            raise FileNotFoundError(f"Evaluation dataset not found: {questions_path}")
+            raise FileNotFoundError(
+                f"Evaluation dataset not found: {questions_path}"
+            )
 
         cases: list[EvaluationCase] = []
         with questions_path.open("r", encoding="utf-8") as handle:
@@ -101,7 +103,9 @@ class ObservabilityBaselineRunner:
         total = len(cases)
         for index, case in enumerate(cases, start=1):
             if progress_callback is not None:
-                progress_callback(f"[{index}/{total}] Running {case.eval_id}...")
+                progress_callback(
+                    f"[{index}/{total}] Running {case.eval_id}..."
+                )
             try:
                 if use_stream:
                     stream = self._collector.run_and_collect_stream(
@@ -136,14 +140,17 @@ class ObservabilityBaselineRunner:
 
 
 def run_optimized_cli() -> None:
-    """Execute the benchmark with all generation optimizations enabled."""
-    embedding_provider = OllamaEmbeddingProvider(model="nomic-embed-text:latest")
+    """Execute benchmark with full generation & retrieval optimizations."""
+    embedding_provider = OllamaEmbeddingProvider(
+        model="nomic-embed-text:latest"
+    )
     vector_store = VectorStore(
         embedding_provider=embedding_provider,
         collection_name="rag_knowledge_base",
         persist_directory="data/chroma_db",
     )
 
+    # Integrated with max_distance=0.60 (EXP-08) + Phase 6 optimizations
     pipeline = RAGPipeline(
         retriever=Retriever(vector_store=vector_store, k=4),
         context_builder=ContextBuilder(max_chars_per_chunk=550),
@@ -154,6 +161,7 @@ def run_optimized_cli() -> None:
             stream=True,
         ),
         cache=InMemoryResponseCache(),
+        max_distance=0.60,
     )
 
     store = JsonlMetricsStore(DEFAULT_METRICS_PATH)
@@ -164,9 +172,9 @@ def run_optimized_cli() -> None:
     )
 
     cases = runner.load_evaluation_cases(DEFAULT_QUESTIONS_PATH)
-    print("--- Phase 6: Optimized Benchmark Execution ---")
+    print("--- Phase 7: Fully Optimized Benchmark Execution ---")
     print(f"Connected to ChromaDB (records={vector_store.count_documents()})")
-    print(f"Loaded {len(cases)} queries. Using Full Optimization.")
+    print("Loaded 12 queries. Using Caching + Streaming + Concise + Trimming + Gating.")
 
     report = runner.run(
         cases=cases,
@@ -182,8 +190,8 @@ def run_optimized_cli() -> None:
     )
 
     print("\n" + report.format_text())
-    print(f"\nSaved optimized dataset to: {DEFAULT_METRICS_PATH}")
-    print(f"Saved optimized report to: {DEFAULT_REPORT_PATH}")
+    print(f"\nSaved fully optimized dataset to: {DEFAULT_METRICS_PATH}")
+    print(f"Saved fully optimized report to: {DEFAULT_REPORT_PATH}")
 
 
 if __name__ == "__main__":

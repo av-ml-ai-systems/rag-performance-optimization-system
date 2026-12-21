@@ -1,0 +1,113 @@
+{
+  "requests": {
+    "total": 12,
+    "successful": 12,
+    "failed": 0
+  },
+  "latencies_ms": {
+    "total": {
+      "count": 12,
+      "mean": 37583.11600833341,
+      "median": 27190.73565000008,
+      "minimum": 6809.892099999161,
+      "maximum": 86037.52970000004,
+      "std_dev": 23146.011622725593,
+      "p90": 64070.337250000106,
+      "p95": null
+    },
+    "retrieval": {
+      "count": 12,
+      "mean": 181.50614999990466,
+      "median": 166.3925999996536,
+      "minimum": 156.17129999918689,
+      "maximum": 240.91980000048352,
+      "std_dev": 29.203143824183613,
+      "p90": 226.63754000013796,
+      "p95": null
+    },
+    "context": {
+      "count": 12,
+      "mean": 0.090249999933197,
+      "median": 0.04080000007888884,
+      "minimum": 0.022500000341096893,
+      "maximum": 0.6088999998610234,
+      "std_dev": 0.16407164453252637,
+      "p90": 0.06714999972246005,
+      "p95": null
+    },
+    "prompt": {
+      "count": 12,
+      "mean": 0.012941666833891455,
+      "median": 0.011000000085914508,
+      "minimum": 0.007300000106624793,
+      "maximum": 0.024199999643315095,
+      "std_dev": 0.005378823371273386,
+      "p90": 0.021400000150606502,
+      "p95": null
+    },
+    "generation": {
+      "count": 12,
+      "mean": 37401.26875833342,
+      "median": 27027.86040000001,
+      "minimum": 6647.042799999326,
+      "maximum": 85880.58569999976,
+      "std_dev": 23141.915329428095,
+      "p90": 63886.63330000009,
+      "p95": null
+    },
+    "ttft": {
+      "count": 12,
+      "mean": 3263.2073249999394,
+      "median": 917.6571500001955,
+      "minimum": 830.0650999999561,
+      "maximum": 14398.475299999518,
+      "std_dev": 4376.182645466895,
+      "p90": 8193.829360000382,
+      "p95": null
+    }
+  },
+  "tokens": {
+    "prompt_tokens": {
+      "count": 0,
+      "mean": null,
+      "median": null,
+      "minimum": null,
+      "maximum": null,
+      "std_dev": null,
+      "p90": null,
+      "p95": null
+    },
+    "generation_tokens": {
+      "count": 0,
+      "mean": null,
+      "median": null,
+      "minimum": null,
+      "maximum": null,
+      "std_dev": null,
+      "p90": null,
+      "p95": null
+    },
+    "total_tokens": {
+      "count": 0,
+      "mean": null,
+      "median": null,
+      "minimum": null,
+      "maximum": null,
+      "std_dev": null,
+      "p90": null,
+      "p95": null
+    }
+  },
+  "context": {
+    "context_size_chars": {
+      "count": 12,
+      "mean": 2516.4166666666665,
+      "median": 2804.0,
+      "minimum": 0.0,
+      "maximum": 2827.0,
+      "std_dev": 816.9956557504768,
+      "p90": 2825.4,
+      "p95": null
+    }
+  }
+}
