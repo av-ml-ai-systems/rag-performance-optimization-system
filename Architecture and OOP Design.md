@@ -202,4 +202,64 @@ improving the relevance and compactness of context supplied to generation.
 - EVAL-012 Protection: Retrieval changes must maintain proper negative
   constraint adherence on unanswerable questions without inducing hallucination.
 
+## 9. FastAPI Backend Architecture & API Design (Phase 8)
 
+### 9.1 Purpose & Role
+The API layer exposes the RAG system through a clean, maintainable HTTP
+interface for external clients, frontend dashboards, and automated systems.
+It provides validated request/response contracts, predictable status codes,
+health monitoring, performance reporting, and controlled knowledge ingestion
+while keeping core RAG domain logic strictly decoupled from HTTP transport.
+
+### 9.2 Package Structure & Module Boundaries
+All API components reside in a dedicated subpackage:
+src/rag_performance/api/
+- __init__.py: Package exports.
+- app.py: Application factory (create_app), CORS middleware, global error
+  handlers, and router inclusion.
+- schemas.py: Pydantic v2 request and response schemas isolating data contracts
+  from domain entities.
+- dependencies.py: Dependency injection providers utilizing functools.lru_cache
+  and FastAPI Depends to supply singleton components safely.
+- routers/: Cohesive resource-focused routers:
+  - query.py: POST /query (question answering and execution telemetry).
+  - health.py: GET /health (service, ChromaDB, and Ollama status).
+  - metrics.py: GET /metrics (aggregated statistical telemetry reports).
+  - ingest.py: POST /ingest (controlled knowledge base re-indexing).
+
+### 9.3 Architectural Principles & Request Flow
+- Thin Routers: Routers validate HTTP payloads, delegate execution to the
+  injected MetricsCollector or RAGPipeline, and map results to response
+  schemas. Routers contain zero vector search, prompt building, or LLM code.
+- Request Execution Flow:
+  Client -> Router -> MetricsCollector.run_and_collect() -> RAGPipeline ->
+  Return Result + Telemetry -> Router maps to QueryResponse -> Client (200 OK).
+- Telemetry Reuse: The API layer does not re-implement timing or logging. It
+  consumes the existing RequestTelemetry produced by our observability layer.
+- Error Translation: Domain exceptions are trapped and mapped to standard HTTP
+  status codes (422 for validation, 503 for dependency failures, 500 for
+  unhandled exceptions).
+
+### 9.4 Dependency Injection & Singleton Management
+- Lazy Singletons: Heavy infrastructure components (VectorStore, ChromaDB,
+  InMemoryResponseCache, MetricsStore) are instantiated once and cached in
+  dependencies.py.
+- Built-in Optimizations: The default RAGPipeline supplied to routers is
+  pre-configured with all verified Phase 6 and 7 optimizations:
+  ResponseCache, ContextBuilder(max_chars_per_chunk=550),
+  PromptBuilder(concise=True), and Retriever(max_distance=0.60).
+- Test Isolation: API tests in tests/unit/ can substitute mocks instantly using
+  FastAPI app.dependency_overrides without monkeypatching module globals or
+  spawning local models.
+
+### 9.5 API Surface Contracts
+- POST /query: Accepts QueryRequest (question, optional request_id); returns
+  QueryResponse (answer, request_id, total_latency_ms, cache_hit, retrieval,
+  and token tallies).
+- GET /health: Returns HealthResponse (status, chroma_connected,
+  chroma_documents, ollama_reachable).
+- GET /metrics: Returns MetricsReportResponse serializing aggregated telemetry
+  from PerformanceReport.to_dict().
+- POST /ingest: Triggers controlled batch ingestion over data/knowledge_base/
+  without accepting arbitrary client filesystem paths; returns IngestResponse
+  (documents_loaded, chunks_created, total_collection_records).
