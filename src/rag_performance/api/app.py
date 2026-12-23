@@ -100,3 +100,14 @@ def create_app() -> Any:
 
 
 app: Any = create_app()
+
+
+def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Start the API server via Uvicorn."""
+    import uvicorn
+
+    uvicorn.run("rag_performance.api.app:app", host=host, port=port, reload=False)
+
+
+if __name__ == "__main__":
+    run_server()

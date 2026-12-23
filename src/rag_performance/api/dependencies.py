@@ -21,6 +21,11 @@ from rag_performance.rag_pipeline import RAGPipeline
 from rag_performance.retriever import Retriever
 from rag_performance.vector_store import VectorStore
 
+DEFAULT_API_METRICS_PATH = Path("data/telemetry/api_metrics.jsonl")
+DEFAULT_HISTORICAL_METRICS_PATH = Path(
+    "data/telemetry/optimized_retrieval_metrics.jsonl"
+)
+
 
 @lru_cache(maxsize=1)
 def get_embedding_provider() -> EmbeddingProvider:
@@ -46,8 +51,13 @@ def get_response_cache() -> ResponseCache:
 
 @lru_cache(maxsize=1)
 def get_metrics_repository() -> MetricsRepository:
-    """Provide singleton JSONL metrics repository."""
-    return JsonlMetricsStore(file_path=Path("data/telemetry/api_metrics.jsonl"))
+    """Provide singleton JSONL metrics repository using stored telemetry."""
+    target_path = (
+        DEFAULT_API_METRICS_PATH
+        if DEFAULT_API_METRICS_PATH.exists()
+        else DEFAULT_HISTORICAL_METRICS_PATH
+    )
+    return JsonlMetricsStore(file_path=target_path)
 
 
 @lru_cache(maxsize=1)
