@@ -227,3 +227,7 @@ class AnswerGenerator:
         """Generate response via streaming internally and return full text."""
         chunks = list(self.stream_generate(prompt))
         return "".join(chunks).strip()
+
+    def ping(self) -> None:
+        """Lightweight health check invoking model with a minimal prompt."""
+        self._model.invoke("ping")
