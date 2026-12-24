@@ -2,11 +2,13 @@
 # Path: src/rag_performance/rag_pipeline.py
 # Purpose: Orchestrate the complete RAG query pipeline.
 # Description: Coordinate retrieval, context construction, prompt preparation,
-# and answer generation with request correlation, caching, timing, and max_distance.
+# and answer generation with request correlation, caching, timing, and citations.
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 from rag_performance.answer_generator import AnswerGenerator
 from rag_performance.caching import ResponseCache
@@ -66,6 +68,16 @@ class RAGPipeline:
         """Return consolidated telemetry from the most recent query."""
         return self._last_telemetry
 
+    @staticmethod
+    def _extract_source_citations(documents: list[Any]) -> list[str]:
+        """Extract sorted unique filenames from retrieved document metadata."""
+        found_sources = {
+            Path(str(d.metadata.get("source", "Unknown"))).name
+            for d in documents
+            if hasattr(d, "metadata") and isinstance(d.metadata, dict)
+        }
+        return sorted(list(found_sources))
+
     def query(self, question: str, request_id: str | None = None) -> str:
         """Retrieve relevant context and generate an answer (blocking)."""
         telemetry = RequestTelemetry()
@@ -78,9 +90,7 @@ class RAGPipeline:
             self._logger.info("RAG query pipeline execution started")
 
             if not question.strip():
-                self._logger.warning(
-                    "Query rejected: question must not be empty"
-                )
+                self._logger.warning("Query rejected: question must not be empty")
                 telemetry.error.occurred = True
                 telemetry.error.stage = "validation"
                 telemetry.error.message = "question must not be empty."
@@ -94,15 +104,12 @@ class RAGPipeline:
                     if self._cache is not None:
                         with ExecutionTimer() as cache_timer:
                             cached_answer = self._cache.get(question)
-                        telemetry.cache.lookup_latency_ms = (
-                            cache_timer.elapsed_ms
-                        )
+                        telemetry.cache.lookup_latency_ms = cache_timer.elapsed_ms
                         if cached_answer is not None:
                             telemetry.cache.hit = True
                             telemetry.cache.status = "hit"
                             self._logger.info(
-                                "RAG query served from cache "
-                                "(lookup_ms=%.2f)",
+                                "RAG query served from cache (lookup_ms=%.2f)",
                                 telemetry.cache.lookup_latency_ms,
                             )
                             return cached_answer
@@ -123,10 +130,12 @@ class RAGPipeline:
                     telemetry.retrieval.latency_ms = timer.elapsed_ms
                     telemetry.retrieval.documents_retrieved = len(documents)
                     telemetry.retrieval.status = "success"
+                    telemetry.retrieval.sources = self._extract_source_citations(
+                        documents
+                    )
 
                     self._logger.info(
-                        "Retrieval completed "
-                        "(documents_retrieved=%d, latency_ms=%.2f)",
+                        "Retrieval completed (documents_retrieved=%d, latency_ms=%.2f)",
                         len(documents),
                         latencies.retrieval_ms,
                     )
@@ -141,9 +150,7 @@ class RAGPipeline:
                         self._context_builder.last_chunks_used
                     )
                     telemetry.context.context_size_chars = len(context)
-                    telemetry.context.context_size_tokens_estimated = (
-                        len(context) // 4
-                    )
+                    telemetry.context.context_size_tokens_estimated = len(context) // 4
 
                     if not context.strip():
                         self._logger.info(
@@ -184,14 +191,10 @@ class RAGPipeline:
                     telemetry.llm.latency_ms = timer.elapsed_ms
                     telemetry.llm.status = "success"
 
-                    telemetry.llm.ttft_ms = (
-                        self._answer_generator.last_ttft_ms
-                    )
+                    telemetry.llm.ttft_ms = self._answer_generator.last_ttft_ms
                     tokens = self._answer_generator.last_token_usage
                     telemetry.llm.prompt_tokens = tokens.prompt_tokens
-                    telemetry.llm.generation_tokens = (
-                        tokens.generation_tokens
-                    )
+                    telemetry.llm.generation_tokens = tokens.generation_tokens
                     telemetry.llm.total_tokens = tokens.total_tokens
 
                     self._logger.info(
@@ -240,9 +243,7 @@ class RAGPipeline:
 
         with self._context.scope(request_id) as active_id:
             telemetry.request_id = active_id
-            self._logger.info(
-                "RAG streaming query pipeline execution started"
-            )
+            self._logger.info("RAG streaming query pipeline execution started")
 
             if not question.strip():
                 self._logger.warning(
@@ -261,9 +262,7 @@ class RAGPipeline:
                     if self._cache is not None:
                         with ExecutionTimer() as cache_timer:
                             cached_answer = self._cache.get(question)
-                        telemetry.cache.lookup_latency_ms = (
-                            cache_timer.elapsed_ms
-                        )
+                        telemetry.cache.lookup_latency_ms = cache_timer.elapsed_ms
                         if cached_answer is not None:
                             telemetry.cache.hit = True
                             telemetry.cache.status = "hit"
@@ -291,10 +290,12 @@ class RAGPipeline:
                     telemetry.retrieval.latency_ms = timer.elapsed_ms
                     telemetry.retrieval.documents_retrieved = len(documents)
                     telemetry.retrieval.status = "success"
+                    telemetry.retrieval.sources = self._extract_source_citations(
+                        documents
+                    )
 
                     self._logger.info(
-                        "Retrieval completed "
-                        "(documents_retrieved=%d, latency_ms=%.2f)",
+                        "Retrieval completed (documents_retrieved=%d, latency_ms=%.2f)",
                         len(documents),
                         latencies.retrieval_ms,
                     )
@@ -309,9 +310,7 @@ class RAGPipeline:
                         self._context_builder.last_chunks_used
                     )
                     telemetry.context.context_size_chars = len(context)
-                    telemetry.context.context_size_tokens_estimated = (
-                        len(context) // 4
-                    )
+                    telemetry.context.context_size_tokens_estimated = len(context) // 4
 
                     if not context.strip():
                         self._logger.info(
@@ -346,28 +345,18 @@ class RAGPipeline:
                     # Stage 4: Answer Generation (Streaming)
                     current_stage = "llm"
                     telemetry.llm.model = self._answer_generator.model_name
-                    for chunk in self._answer_generator.stream_generate(
-                        prompt
-                    ):
+                    for chunk in self._answer_generator.stream_generate(prompt):
                         accumulated.append(chunk)
                         yield chunk
 
-                    latencies.generation_ms = (
-                        self._answer_generator.last_latency_ms
-                    )
-                    telemetry.llm.latency_ms = (
-                        self._answer_generator.last_latency_ms
-                    )
-                    telemetry.llm.ttft_ms = (
-                        self._answer_generator.last_ttft_ms
-                    )
+                    latencies.generation_ms = self._answer_generator.last_latency_ms
+                    telemetry.llm.latency_ms = self._answer_generator.last_latency_ms
+                    telemetry.llm.ttft_ms = self._answer_generator.last_ttft_ms
                     telemetry.llm.status = "success"
 
                     tokens = self._answer_generator.last_token_usage
                     telemetry.llm.prompt_tokens = tokens.prompt_tokens
-                    telemetry.llm.generation_tokens = (
-                        tokens.generation_tokens
-                    )
+                    telemetry.llm.generation_tokens = tokens.generation_tokens
                     telemetry.llm.total_tokens = tokens.total_tokens
 
                     self._logger.info(

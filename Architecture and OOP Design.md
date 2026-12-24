@@ -263,3 +263,44 @@ src/rag_performance/api/
 - POST /ingest: Triggers controlled batch ingestion over data/knowledge_base/
   without accepting arbitrary client filesystem paths; returns IngestResponse
   (documents_loaded, chunks_created, total_collection_records).
+
+## 10. React Frontend Architecture & UI Design (Phase 9)
+
+### 10.1 Purpose & Architectural Boundaries
+- Presentation Layer Only: React handles UI rendering, user input, and HTTP
+  requests. It performs zero retrieval, embeddings, or direct Ollama calls.
+- Single Integration Point: FastAPI (/api/v1) is the sole communication
+  boundary.
+- Minimal State & Zero Bloat: Uses standard local React hooks (useState,
+  useEffect, useCallback) without Redux, Zustand, or heavy UI frameworks.
+
+### 10.2 Frontend Project Layout (frontend/)
+- Technology: Vite + React + TypeScript + plain CSS (styles.css).
+- Configuration: Environment-driven base URL via VITE_API_BASE_URL
+  (defaulting to http://127.0.0.1:8000).
+- Source Organization:
+  - src/api/client.ts: Typed fetch() client and shared API contracts.
+  - src/components/HealthStatus.tsx: Live ChromaDB & Ollama status badge.
+  - src/components/QueryPanel.tsx: Question input, answer display, source
+    citations, and per-request telemetry view.
+  - src/components/PerformanceDashboard.tsx: Live API metrics and read-only
+    Phase 5 vs. Phase 7 benchmark comparisons.
+  - src/App.tsx: Top-level shell and view toggle (Ask RAG vs. Dashboard).
+
+### 10.3 Aligned Backend Integration & Data Flow
+- Query & Citations: POST /api/v1/query returns answer, request_id,
+  total_latency_ms, generation_latency_ms, ttft_ms, sources (unique retrieved
+  filenames), cache status, retrieval summary, and token counts.
+- Isolated Live Metrics: Live API queries persist strictly to
+  data/telemetry/api_metrics.jsonl, protecting frozen benchmark datasets.
+- Benchmark Comparisons: GET /api/v1/metrics/experiments exposes read-only
+  Phase 5 baseline and Phase 7 optimized JSON reports for dashboard rendering.
+
+### 10.4 UI State & Null-Value Rules
+- Loading States: Disable duplicate query submissions during local LLM runs
+  and display clear loading indicators.
+- Error Handling: Surface client-side blank validation and backend HTTP errors
+  (422, 400, 500, 503, or offline network errors) clearly to the user.
+- Null vs. Zero Distinction: Empty API metrics display an empty-state message;
+  unavailable values (null/None such as P95 when n < 20, TTFT in blocking
+  mode, or token counts in streaming mode) render explicitly as "N/A".

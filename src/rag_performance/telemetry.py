@@ -2,7 +2,7 @@
 # Path: src/rag_performance/telemetry.py
 # Purpose: Performance timing and measurement primitives for RAG observability.
 # Description: Provides a monotonic ExecutionTimer, component metrics models,
-# CacheMetrics, and consolidated RequestTelemetry supporting caching observability.
+# CacheMetrics, and consolidated RequestTelemetry with source citations.
 
 from __future__ import annotations
 
@@ -47,12 +47,13 @@ class ComponentLatencies:
 
 @dataclass
 class RetrievalMetrics:
-    """Retrieval stage latency and document metadata."""
+    """Retrieval stage latency, document metadata, and source citations."""
 
     latency_ms: float = 0.0
     k_configured: int = 0
     documents_retrieved: int = 0
     status: str = "pending"
+    sources: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -127,6 +128,7 @@ class RequestTelemetry:
                 "k_configured": self.retrieval.k_configured,
                 "documents_retrieved": self.retrieval.documents_retrieved,
                 "status": self.retrieval.status,
+                "sources": self.retrieval.sources,
             },
             "context": {
                 "context_construction_latency_ms": self.context.latency_ms,

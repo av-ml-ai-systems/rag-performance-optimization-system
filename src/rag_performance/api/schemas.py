@@ -2,7 +2,7 @@
 # Path: src/rag_performance/api/schemas.py
 # Purpose: Define Pydantic v2 data contracts for FastAPI request and response payloads.
 # Description: Validates API inputs and structures output data for query execution,
-# health status, telemetry reporting, and knowledge base ingestion.
+# health status, telemetry reporting, citations, and knowledge base ingestion.
 
 from __future__ import annotations
 
@@ -64,6 +64,9 @@ class QueryResponse(BaseModel):
     answer: str
     request_id: str
     total_latency_ms: float
+    generation_latency_ms: float = 0.0
+    ttft_ms: float | None = None
+    sources: list[str] = Field(default_factory=list)
     cache: CacheSummary
     retrieval: RetrievalSummary
     tokens: TokenSummary

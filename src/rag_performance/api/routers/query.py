@@ -2,7 +2,7 @@
 # Path: src/rag_performance/api/routers/query.py
 # Purpose: Define HTTP POST /query endpoint for RAG question answering.
 # Description: Coordinates pipeline query execution, metric collection,
-# and response mapping into validated Pydantic schemas.
+# and response mapping with source citations into validated Pydantic schemas.
 
 from __future__ import annotations
 
@@ -19,7 +19,10 @@ from rag_performance.api.schemas import (
     RetrievalSummary,
     TokenSummary,
 )
-from rag_performance.metrics_collector import MetricsCollector, ObservablePipeline
+from rag_performance.metrics_collector import (
+    MetricsCollector,
+    ObservablePipeline,
+)
 
 router = APIRouter(prefix="/query", tags=["Query"])
 
@@ -50,6 +53,9 @@ def execute_query(
         answer=answer,
         request_id=telemetry.request_id,
         total_latency_ms=telemetry.total_latency_ms,
+        generation_latency_ms=telemetry.llm.latency_ms,
+        ttft_ms=telemetry.llm.ttft_ms,
+        sources=telemetry.retrieval.sources,
         cache=CacheSummary(
             hit=telemetry.cache.hit,
             lookup_latency_ms=telemetry.cache.lookup_latency_ms,
