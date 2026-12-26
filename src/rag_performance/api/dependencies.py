@@ -87,5 +87,5 @@ def get_rag_pipeline() -> RAGPipeline:
         prompt_builder=get_prompt_builder(),
         answer_generator=get_answer_generator(),
         cache=get_response_cache(),
-        max_distance=0.60,
+        max_distance=None,
     )
