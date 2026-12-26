@@ -1,12 +1,17 @@
 // Module: App
 // Path: frontend/src/App.tsx
 // Purpose: Top-level application shell for the RAG UI.
-// Description: Renders header with HealthStatus indicator and main panels.
+// Description: Renders header with HealthStatus badge and tab navigation
+// between the QueryPanel and PerformanceDashboard.
 
+import { useState } from "react";
 import { HealthStatus } from "./components/HealthStatus";
 import { QueryPanel } from "./components/QueryPanel";
+import { PerformanceDashboard } from "./components/PerformanceDashboard";
 
 export function App() {
+  const [activeTab, setActiveTab] = useState<"ask" | "dashboard">("ask");
+
   return (
     <div className="app-container">
       <header className="app-header">
@@ -19,8 +24,26 @@ export function App() {
         <HealthStatus />
       </header>
 
+      <nav className="main-nav">
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === "ask" ? "active" : ""}`}
+          onClick={() => setActiveTab("ask")}
+        >
+          Ask RAG
+        </button>
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === "dashboard" ? "active" : ""}`}
+          onClick={() => setActiveTab("dashboard")}
+        >
+          Performance Dashboard
+        </button>
+      </nav>
+
       <main>
-        <QueryPanel />
+        {activeTab === "ask" && <QueryPanel />}
+        {activeTab === "dashboard" && <PerformanceDashboard />}
       </main>
     </div>
   );
