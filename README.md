@@ -33,10 +33,14 @@ This project treats RAG performance engineering as a disciplined, evidence-based
 
 ## 3. React Interface Screenshots
 
-*(Visual evidence assets will be captured locally from the live React + FastAPI application and embedded here under `docs/images/` in Milestone 2:)*
-- **Screenshot 1 — RAG Interaction:** Question submission, loading/error handling, and grounded answer generation.
-- **Screenshot 2 — Retrieval Inspection & Telemetry:** Cited policy filenames, chunk counts, cache hit/miss badges, latencies, and token counts.
-- **Screenshot 3 — Performance Dashboard:** Live API metrics and Phase 5 Baseline vs. Phase 7 Optimized comparisons.
+### RAG Interaction & Grounded Answer
+![RAG Interaction Interface](docs/images/rag-interaction.png)
+
+### Retrieval Inspection & Per-Request Telemetry
+![Retrieval Inspection and Telemetry](docs/images/retrieval-inspection.png)
+
+### Performance Dashboard (Baseline vs. Optimized)
+![Performance Dashboard](docs/images/performance-dashboard.png)
 
 ---
 
